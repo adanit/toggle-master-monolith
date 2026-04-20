@@ -1,22 +1,50 @@
 import os
+import json
 import click
+import boto3
+from botocore.exceptions import ClientError
 from flask import Flask, request, jsonify
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
 app = Flask(__name__)
 
-DB_HOST = os.getenv("DB_HOST")
-DB_NAME = os.getenv("DB_NAME")
-DB_USER = os.getenv("DB_USER")
-DB_PASSWORD = os.getenv("DB_PASSWORD")
+_db_credentials = None
+
+def get_db_credentials():
+    global _db_credentials
+    if _db_credentials is not None:
+        return _db_credentials
+
+    secret_name = os.getenv("DB_SECRET_NAME", "prod/mmonolith")
+    region_name = os.getenv("AWS_REGION", "us-east-2")
+
+    client = boto3.client("secretsmanager", region_name=region_name)
+
+    try:
+        response = client.get_secret_value(SecretId=secret_name)
+    except ClientError as e:
+        raise RuntimeError(f"Erro ao obter secret '{secret_name}': {e}") from e
+
+    secret = json.loads(response["SecretString"])
+
+    _db_credentials = {
+        "host": secret["host"],
+        "database": os.getenv("DB_NAME", "mmonolith"),
+        "user": secret["username"],
+        "password": secret["password"],
+        "port": int(secret.get("port", 5432)),
+    }
+    return _db_credentials
 
 def get_db_connection():
+    creds = get_db_credentials()
     conn = psycopg2.connect(
-        host=DB_HOST,
-        database=DB_NAME,
-        user=DB_USER,
-        password=DB_PASSWORD
+        host=creds["host"],
+        database=creds["database"],
+        user=creds["user"],
+        password=creds["password"],
+        port=creds["port"],
     )
     return conn
 
